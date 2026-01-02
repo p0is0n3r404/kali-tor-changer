@@ -10,7 +10,7 @@ from time import sleep
 import threading
 
 
-class Tor_ip_tablosu:
+class TorIPChanger:
 
   def __init__(self):
     self.virtual_net = "10.0.0.0/10"
@@ -42,7 +42,7 @@ class Tor_ip_tablosu:
     print(" {0}".format("[\033[5;92m+\033[0m] Orijinal ağ ayarları geri yüklendi."))
 
 
-  def ip_degistirici(self):
+  def change_ip(self):
     # Reset existing rules first
     call(["iptables", "-F"])
     call(["iptables", "-t", "nat", "-F"])
@@ -72,7 +72,7 @@ class Tor_ip_tablosu:
       
       if tor_restart == 0:
         print(" {0}".format("[\033[5;92m+\033[0m] Gizlilik Durumu [\033[5;92mACIK\033[0m]"))
-        self.ip_bilgisi()
+        self.get_ip_info()
     except CalledProcessError as Err:
       print("\033[5;91m[!] Komut Başarısız: %s\033[0m" % ' '.join(Err.cmd))
     finally:
@@ -100,7 +100,7 @@ class Tor_ip_tablosu:
         print("\033[91m[!] Iptables kural hatası: {}\033[0m".format(str(e)))
 
 
-  def ip_bilgisi(self):
+  def get_ip_info(self):
     print(" {0}".format("[\033[5;95m*\033[0m] Public IP alınıyor, lütfen bekleyin..."))
     sayac = 0
     public_ip = None

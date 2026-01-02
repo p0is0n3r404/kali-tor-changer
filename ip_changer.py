@@ -2,7 +2,7 @@ import os
 import signal
 import sys
 from time import sleep
-from iptablosu import Tor_ip_tablosu
+from ip_tables import TorIPChanger
 
 # Helper to clear screen
 def clear_screen():
@@ -11,20 +11,17 @@ def clear_screen():
 # Root check
 if os.geteuid() != 0:
     print("\033[91m[!] Bu aracı çalıştırmak için ROOT yetkisi gereklidir!\033[0m")
-    print("    Lütfen 'sudo python3 ip_degistirici.py' komutu ile çalıştırın.")
+    print("    Lütfen 'sudo python3 ip_changer.py' komutu ile çalıştırın.")
     sys.exit(1)
 
 # Initialize the changer
-tor_manager = Tor_ip_tablosu()
+tor_manager = TorIPChanger()
 
 def signal_handler(sig, frame):
     """Handle Ctrl+C to restore firewall"""
     print("\n\n\033[93m[!] Çıkış yapılıyor... Lütfen bekleyin.\033[0m")
     tor_manager.restore_firewall()
     sys.exit(0)
-
-# Register signal handler
-signal.signal(signal.SIGINT, signal_handler)
 
 # Register signal handler
 signal.signal(signal.SIGINT, signal_handler)
@@ -77,7 +74,7 @@ except KeyboardInterrupt:
 
 while True:
     try:
-        tor_manager.ip_degistirici()
+        tor_manager.change_ip()
         sleep(sleep_time)
     except KeyboardInterrupt:
         signal_handler(None, None)
