@@ -1,86 +1,68 @@
+"""Command-line entry point. No network changes occur on import."""
+from __future__ import annotations
+
+import argparse
 import os
 import signal
 import sys
-from time import sleep
-from ip_tables import TorIPChanger
+import time
 
-# Helper to clear screen
-def clear_screen():
-    os.system('cls' if os.name == 'nt' else 'clear')
 
-# Root check
-if os.geteuid() != 0:
-    print("\033[91m[!] Bu aracı çalıştırmak için ROOT yetkisi gereklidir!\033[0m")
-    print("    Lütfen 'sudo python3 ip_changer.py' komutu ile çalıştırın.")
-    sys.exit(1)
+def main() -> int:
+    parser = argparse.ArgumentParser(description='Doğrulanmış Tor çıkışı ve kontrollü kimlik yenileme')
+    parser.add_argument('--interval', type=int, default=60,
+                        help='Yenilemeler arasındaki en az süre, saniye (varsayılan: 60)')
+    args = parser.parse_args()
+    if args.interval < 10:
+        parser.error('--interval en az 10 olmalıdır')
+    if sys.platform != 'linux':
+        parser.error('Bu uygulama yalnızca Linux üzerinde çalışır.')
+    if os.geteuid() != 0:
+        parser.error('Root yetkisi gerekir: sudo python3 ip_changer.py')
+    import fcntl
+    from ip_tables import TorIPChanger
 
-# Initialize the changer
-tor_manager = TorIPChanger()
-
-def signal_handler(sig, frame):
-    """Handle Ctrl+C to restore firewall"""
-    print("\n\n\033[93m[!] Çıkış yapılıyor... Lütfen bekleyin.\033[0m")
-    tor_manager.restore_firewall()
-    sys.exit(0)
-
-# Register signal handler
-signal.signal(signal.SIGINT, signal_handler)
-
-def print_banner():
-    banner = """
-\033[91m
-░██████████  ░██████   ░█████████     ░██████░█████████       ░██████  ░██     ░██    ░███    ░███    ░██   ░██████  ░██████████ ░█████████  
-    ░██     ░██   ░██  ░██     ░██      ░██  ░██     ░██     ░██   ░██ ░██     ░██   ░██░██   ░████   ░██  ░██   ░██ ░██         ░██     ░██ 
-    ░██    ░██     ░██ ░██     ░██      ░██  ░██     ░██    ░██        ░██     ░██  ░██  ░██  ░██░██  ░██ ░██        ░██         ░██     ░██ 
-    ░██    ░██     ░██ ░█████████       ░██  ░█████████     ░██        ░██████████ ░█████████ ░██ ░██ ░██ ░██  █████ ░█████████  ░█████████  
-    ░██    ░██     ░██ ░██   ░██        ░██  ░██            ░██        ░██     ░██ ░██    ░██ ░██  ░██░██ ░██     ██ ░██         ░██   ░██   
-    ░██     ░██   ░██  ░██    ░██       ░██  ░██             ░██   ░██ ░██     ░██ ░██    ░██ ░██   ░████  ░██  ░███ ░██         ░██    ░██  
-    ░██      ░██████   ░██     ░██    ░██████░██              ░██████  ░██     ░██ ░██    ░██ ░██    ░███   ░█████░█ ░██████████ ░██     ░██ 
-                                                                                                                                             
-                                                                                                                                             
-                                                                                                                                             
-    \033[0m
-    \033[1;97m-- Tor IP Changer & Transparent Proxy --\033[0m
-    """
-    print(banner)
-
-clear_screen()
-print_banner()
-print("")
-
-try:
-  print("\033[94m[*] Tor IP Değiştirici Başlatılıyor...\033[0m")
-  sure_input = input("Dakika'da kaç defa IP değişsin? [\033[92mmax:10\033[0m] : ")
-  try:
-      sure = int(sure_input)
-  except ValueError:
-      print("\033[91m[!] Lütfen geçerli bir sayı girin!\033[0m")
-      sys.exit(1)
-
-  if (sure > 10):
-    print("\033[91m[!] Çok sık değişim Tor ağına zarar verebilir. Max: 10.\033[0m")
-    sys.exit(1)
-  if (sure <= 0):
-    print("\033[91m[!] Lütfen 0'dan büyük bir değer girin.\033[0m")
-    sys.exit(1)
-  
-  sleep_time = int(60/sure)
-  print(f"\033[92m[+] IP adresi her {sleep_time} saniyede bir değiştirilecek.\033[0m")
-  print("\033[93m[!] Çıkmak için CTRL+C tuşlarına basın (Ağ ayarları geri yüklenecektir).\033[0m")
-  print("-" * 50)
-
-except KeyboardInterrupt:
-    signal_handler(None, None)
-
-while True:
+    # /run is root-owned; exclusive creation prevents following a preexisting symlink.
     try:
-        tor_manager.change_ip()
-        sleep(sleep_time)
-    except KeyboardInterrupt:
-        signal_handler(None, None)
-    except Exception as e:
-        print(f"\033[91m[!] Beklenmedik bir hata oluştu: {e}\033[0m")
-        # Try to restore anyway if critical
-        tor_manager.restore_firewall()
-        sys.exit(1)
+        fd = os.open('/run/tor-ip-changer.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        lock = os.fdopen(fd, 'w')
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        print(f'Oturum kilidi alınamadı: {exc}', file=sys.stderr)
+        return 1
 
+    def stop(signum, frame):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGINT, stop)
+    signal.signal(signal.SIGTERM, stop)
+    manager = TorIPChanger()
+    status = 0
+    try:
+        print('Tor hazırlanıyor. Hazır olana kadar normal ağ bağlantınız devam eder.')
+        manager.start()
+        manager.get_ip_info()
+        print('Tor yönlendirmesi etkin. Çıkış: Ctrl+C. Farklı IP garantisi yoktur.')
+        while True:
+            time.sleep(args.interval)
+            manager.change_ip()
+    except KeyboardInterrupt:
+        print('\nOturum kapatılıyor; normal ağ bağlantısına dönülüyor.')
+    except Exception as exc:
+        print(f'Hata: {exc}', file=sys.stderr)
+        status = 1
+    finally:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        try:
+            manager.close()
+        except Exception as exc:
+            print(f'Temizleme hatası: {exc}. TIPC_OUT / TIPC_NAT zincirlerini inceleyin.',
+                  file=sys.stderr)
+            status = 1
+        lock.close()
+    return status
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
